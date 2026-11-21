@@ -1267,6 +1267,8 @@ html, body { touch-action: pan-y; }
 .audio-controls { padding:10px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 #audioEnabled { width:24px; height:24px; }
 #audioVolume { flex:1; min-width:120px; min-height:44px; }
+.home-language { align-self:flex-start; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+.home-language #languageSelect { width:auto; max-width:100%; }
 #languageSelect { min-height:44px; font-size:16px; color:var(--clr-text); background:var(--clr-surface); }
 #savedResults { display:flex; flex-direction:column; gap:8px; }
 .btn, .menu-item-btn, .menu-tab { white-space:normal; overflow-wrap:anywhere; line-height:1.4; }
@@ -1299,6 +1301,9 @@ html, body { touch-action: pan-y; }
 
   <!-- ホーム画面 -->
   <section id="screenHome" class="screen active">
+    <div class="home-language">
+      <label for="languageSelect">言語</label><select id="languageSelect" aria-label="言語"></select>
+    </div>
     <div class="title-logo">
       <span class="title-kuma">熊のFP探し</span>
       <span class="title-sub">🐻</span>
@@ -1310,7 +1315,6 @@ html, body { touch-action: pan-y; }
       <p id="nameDisclosure">名前を入力すると、名前と記録がランキングに公開されます。空欄でも遊べます。</p>
       <p id="nameError" role="alert" aria-live="polite"></p>
     </div>
-    <label for="languageSelect">言語</label><select id="languageSelect" aria-label="言語"></select>
     <fieldset class="audio-controls"><legend>音の設定</legend>
       <label><input type="checkbox" id="audioEnabled"> 効果音</label>
       <label for="audioVolume">音量</label><input id="audioVolume" type="range" min="0" max="1" step="0.05">
