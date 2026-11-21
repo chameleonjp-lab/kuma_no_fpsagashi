@@ -35,7 +35,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.selectOption('#languageSelect',lang);assert.equal(await page.locator('html').getAttribute('lang'),lang);
   assert.equal(await page.locator('#btnStart').textContent(),await translated('ゲーム開始'));
   await page.click('#btnRule');assert.equal(await page.locator('#ruleModal').evaluate(e=>e.classList.contains('open')),true);await page.click('#btnRuleClose');
-  await page.click('#btnShareGame');const share=await page.locator('#commonShareText').inputValue();assert.ok(share.includes('60'));assert.ok(share.includes('https://chameleonjp.codeberg.page/'));await page.click('#commonShareClose');
+  await page.click('#btnShareGame');const share=await page.locator('#commonShareText').inputValue();assert.ok(share.includes('60'));assert.ok(share.includes('https://chameleonjp-lab.github.io/kuma_no_fpsagashi/'));await page.click('#commonShareClose');
   for(const viewport of [{width:402,height:874},{width:874,height:402}]){await page.setViewportSize(viewport);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,lang+' home overflow');}
   await page.setViewportSize({width:402,height:874});await begin('  ');
   const previous=await page.evaluate(()=>({id:__test.G.run.receipt.id,turn:__test.G.run.turn}));
