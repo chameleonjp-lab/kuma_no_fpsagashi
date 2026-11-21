@@ -1552,12 +1552,12 @@ function matchLanguage(value) {
   const v=String(value||'').toLowerCase();
   const exact=languages.find(id=>id.toLowerCase()===v);if(exact)return exact;
   if(v.startsWith('pt'))return 'pt-BR';
-  if(/^zh-(tw|hk|mo|hant)/.test(v))return 'zh-Hant';
-  if(v.startsWith('zh'))return 'zh-Hans';
+  if(v==='zh'||v.startsWith('zh-')){const fields = v.toLowerCase().split('-'); const extension = fields.findIndex((field, i) => i > 0 && /^[a-z0-9]$/.test(field)); const parts = extension < 0 ? fields : fields.slice(0, extension); if(parts.includes('hans'))return 'zh-Hans'; if(parts.includes('hant'))return 'zh-Hant'; return parts.some(field=>['tw','hk','mo'].includes(field))?'zh-Hant':'zh-Hans';}
   return languages.find(id=>id===v.split('-')[0])||null;
 }
-let language='en';
-try {const saved=localStorage.getItem(key);if(languages.includes(saved))language=saved;else language=(navigator.languages||[navigator.language]).map(matchLanguage).find(Boolean)||'en';}catch(_){language=(navigator.languages||[navigator.language]).map(matchLanguage).find(Boolean)||'en'}
+const preferences = [...(Array.isArray(navigator.languages) ? navigator.languages : []), navigator.language].filter(value => typeof value === 'string' && value.trim());
+let saved;try{saved=localStorage.getItem(key);}catch(_){}
+let language=languages.includes(saved)?saved:preferences.map(value=>matchLanguage(value.trim())).find(Boolean)||(preferences.length?'en':'ja');
 const exact=new Map(Object.entries(source).map(([k,v])=>[v,k]));
 const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const patterns=Object.entries(source).filter(([,v])=>/\{\d+\}/.test(v)).map(([key,s])=>{
