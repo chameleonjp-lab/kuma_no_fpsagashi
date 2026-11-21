@@ -76,6 +76,10 @@ def main():
                 checked += 1
     if checked == 0:
         raise ValueError('No executable game script found')
+    card = ROOT / 'social-card.jpg'
+    card_bytes = card.read_bytes()
+    if not (card_bytes.startswith(b'\xff\xd8\xff') and card_bytes.endswith(b'\xff\xd9')):
+        raise ValueError('Invalid fixed social-card JPEG')
     if options.out:
         output = options.out.resolve()
         if output == ROOT or ROOT not in output.parents or output.name != '_site':
@@ -84,8 +88,11 @@ def main():
             raise ValueError('Existing _site preserved; choose a fresh workspace for staging')
         output.mkdir()
         shutil.copy2(ROOT / 'index.html', output / 'index.html')
+        shutil.copy2(card, output / 'social-card.jpg')
+        if (output / 'social-card.jpg').read_bytes() != card_bytes:
+            raise ValueError('Staged social card differs from verified input')
         (output / '.nojekyll').touch()
-    print(f'Validated index.html: {checked} JavaScript blocks; single-file public release')
+    print(f'Validated index.html: {checked} JavaScript blocks; single HTML file plus fixed social-card JPEG')
 
 
 if __name__ == '__main__':
