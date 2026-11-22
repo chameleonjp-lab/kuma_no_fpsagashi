@@ -1267,6 +1267,8 @@ html, body { touch-action: pan-y; }
 .audio-controls { padding:10px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 #audioEnabled { width:24px; height:24px; }
 #audioVolume { flex:1; min-width:120px; min-height:44px; }
+.home-language { align-self:flex-start; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+.home-language #languageSelect { width:auto; max-width:100%; }
 #languageSelect { min-height:44px; font-size:16px; color:var(--clr-text); background:var(--clr-surface); }
 #savedResults { display:flex; flex-direction:column; gap:8px; }
 .btn, .menu-item-btn, .menu-tab { white-space:normal; overflow-wrap:anywhere; line-height:1.4; }
@@ -1299,6 +1301,9 @@ html, body { touch-action: pan-y; }
 
   <!-- ホーム画面 -->
   <section id="screenHome" class="screen active">
+    <div class="home-language">
+      <label for="languageSelect">言語</label><select id="languageSelect" aria-label="言語"></select>
+    </div>
     <div class="title-logo">
       <span class="title-kuma">熊のFP探し</span>
       <span class="title-sub">🐻</span>
@@ -1310,7 +1315,6 @@ html, body { touch-action: pan-y; }
       <p id="nameDisclosure">名前を入力すると、名前と記録がランキングに公開されます。空欄でも遊べます。</p>
       <p id="nameError" role="alert" aria-live="polite"></p>
     </div>
-    <label for="languageSelect">言語</label><select id="languageSelect" aria-label="言語"></select>
     <fieldset class="audio-controls"><legend>音の設定</legend>
       <label><input type="checkbox" id="audioEnabled"> 効果音</label>
       <label for="audioVolume">音量</label><input id="audioVolume" type="range" min="0" max="1" step="0.05">
@@ -1548,12 +1552,12 @@ function matchLanguage(value) {
   const v=String(value||'').toLowerCase();
   const exact=languages.find(id=>id.toLowerCase()===v);if(exact)return exact;
   if(v.startsWith('pt'))return 'pt-BR';
-  if(/^zh-(tw|hk|mo|hant)/.test(v))return 'zh-Hant';
-  if(v.startsWith('zh'))return 'zh-Hans';
+  if(v==='zh'||v.startsWith('zh-')){const fields = v.toLowerCase().split('-'); const extension = fields.findIndex((field, i) => i > 0 && /^[a-z0-9]$/.test(field)); const parts = extension < 0 ? fields : fields.slice(0, extension); if(parts.includes('hans'))return 'zh-Hans'; if(parts.includes('hant'))return 'zh-Hant'; return parts.some(field=>['tw','hk','mo'].includes(field))?'zh-Hant':'zh-Hans';}
   return languages.find(id=>id===v.split('-')[0])||null;
 }
-let language='en';
-try {const saved=localStorage.getItem(key);if(languages.includes(saved))language=saved;else language=(navigator.languages||[navigator.language]).map(matchLanguage).find(Boolean)||'en';}catch(_){language=(navigator.languages||[navigator.language]).map(matchLanguage).find(Boolean)||'en'}
+const preferences = [...(Array.isArray(navigator.languages) ? navigator.languages : []), navigator.language].filter(value => typeof value === 'string' && value.trim());
+let saved;try{saved=localStorage.getItem(key);}catch(_){}
+let language=languages.includes(saved)?saved:preferences.map(value=>matchLanguage(value.trim())).find(Boolean)||(preferences.length?'en':'ja');
 const exact=new Map(Object.entries(source).map(([k,v])=>[v,k]));
 const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const patterns=Object.entries(source).filter(([,v])=>/\{\d+\}/.test(v)).map(([key,s])=>{
