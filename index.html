@@ -5047,6 +5047,8 @@ const UI = (() => {
     try { localStorage.setItem(CONFIG.STORAGE_NAME_KEY, name); } catch (_) {}
     showScreen('game');
     Game.newRun();
+      void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("kuma_no_fpsagashi")).catch(() => {});
+
   }
 
   document.getElementById('nameInput').addEventListener('input', () => {
