@@ -5194,15 +5194,184 @@ const UI = (() => {
     doShare('『熊のFP探し』相棒のFPを探して地下60階へ。装備と食料を使い、一歩ずつ進む探索ゲーム。', this);
   });
 
+  const slug = "kuma_no_fpsagashi";
+  const keyPrefix = "kuma_no_fpsagashi:play-start-handoff:v1:";
+  const sharedURL = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+  const official = "https://chameleonjp-lab.github.io/kuma_no_fpsagashi/";
+  const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  function createPlayStartHandoff(win, {
+    enabled = win.location.origin + win.location.pathname.replace(/index\.html$/, "") === official,
+    now = Date.now,
+    load = attempt => import(/* @vite-ignore */ sharedURL + "?handoff=kuma_no_fpsagashi-v1-" + attempt),
+  } = {}) {
+    if (!enabled) return {record() {}, flush() {}};
+    const memory = new Map();
+    const createdHere = new Set();
+    let module;
+    let task;
+    let timer;
+    let retryAt = 0;
+    let failures = 0;
+    let imports = 0;
+    let followup = false;
+    function report(code) {
+      try { win.dispatchEvent(new CustomEvent("kuma_no_fpsagashi-count-warning", {detail:{code}})); } catch {}
+    }
+    function readReceipt(raw) {
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw);
+      const startedAt = typeof parsed === "number" ? parsed : parsed?.startedAt;
+      if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid start");
+      return {startedAt, legacyAttempted:parsed?.legacyAttempted === true};
+    }
+    function persist(id, receipt) {
+      try {
+        const serialized = JSON.stringify(receipt);
+        win.localStorage.setItem(keyPrefix + id, serialized);
+        return win.localStorage.getItem(keyPrefix + id) === serialized;
+      } catch { report("start_storage_write_failed"); }
+      return false;
+    }
+    function remember(id, receipt) {
+      const previous = memory.get(id);
+      memory.set(id, {startedAt:previous?.startedAt ?? receipt.startedAt,
+        legacyAttempted:previous?.legacyAttempted === true || receipt.legacyAttempted});
+    }
+    function recover() {
+      try {
+        const storage = win.localStorage;
+        for (const key of Array.from({length:storage.length}, (_, pos) => storage.key(pos))) {
+          if (!key?.startsWith(keyPrefix)) continue;
+          const id = key.slice(keyPrefix.length);
+          try {
+            const receipt = readReceipt(storage.getItem(key));
+            if (pattern.test(id) && receipt) remember(id,receipt);
+            else if (receipt) report("invalid_start_retained");
+          } catch { report("invalid_start_retained"); }
+        }
+      } catch { report("start_storage_read_failed"); }
+    }
+    function record(existing) {
+      let id = existing;
+      try { if (!id) id = win.crypto.randomUUID(); } catch {}
+      if (!pattern.test(id ?? "")) { report("start_uuid_unavailable"); return; }
+      let raw = null;
+      try { raw = win.localStorage.getItem(keyPrefix + id); }
+      catch { report("start_storage_read_failed"); }
+      try {
+        const receipt = readReceipt(raw);
+        if (receipt) remember(id,receipt);
+      } catch { report("invalid_start_retained"); return; }
+      if (!memory.has(id)) {
+        const receipt = {startedAt:now(), legacyAttempted:false};
+        createdHere.add(id);
+        memory.set(id,receipt);
+        persist(id,receipt);
+      }
+      void flush();
+    }
+    async function legacyOnce(module,id) {
+      const attempt = () => {
+        try {
+          const persisted = readReceipt(win.localStorage.getItem(keyPrefix + id));
+          if (persisted) remember(id,persisted);
+          else if (!createdHere.has(id)) return;
+        } catch { if (!createdHere.has(id)) return; }
+        const receipt = memory.get(id);
+        if (!receipt || receipt.legacyAttempted) return;
+        // Mark before invoking: if this tab closes between them, retain the
+        // original and wait for a version that can confirm durable ownership.
+        const legacyReceipt = {...receipt,legacyAttempted:true};
+        // An unrecorded owner marker could cross into batching after a reload.
+        if (!persist(id,legacyReceipt)) return;
+        memory.set(id,legacyReceipt);
+        return module.recordPlayStart(slug,{id,mode:"default",startedAt:receipt.startedAt});
+      };
+      if (win.navigator.locks?.request)
+        await win.navigator.locks.request(keyPrefix+id,{ifAvailable:true},lock=>lock ? attempt() : undefined);
+      else if (createdHere.has(id)) await attempt();
+    }
+    function arm() {
+      if (memory.size && win.navigator.onLine !== false)
+        timer = win.setTimeout(flush, Math.max(1000, retryAt-now()));
+    }
+    function flush() {
+      if (task) { followup = true; return task; }
+      win.clearTimeout(timer);
+      recover();
+      if (!memory.size || win.navigator.onLine === false) return;
+      if (now() < retryAt) { arm(); return; }
+      task = (async () => {
+        module ??= await load(imports);
+        if (typeof module.recordPlayStart !== "function") throw new Error("Shared handoff export unavailable");
+        if (module.PLAY_START_DURABLE_HANDOFF !== 1) {
+          // The pre-#120 one-argument script ignores the immutable UUID.
+          // Leave the receipt local until an ID-aware module is available.
+          if (module.recordPlayStart.length >= 2) for (const id of memory.keys()) {
+            try { await legacyOnce(module,id); }
+            catch { report("legacy_handoff_deferred"); }
+          }
+          throw new Error("Shared durable acknowledgement unavailable");
+        }
+        for (const id of memory.keys()) {
+          const handoff = async () => {
+            try {
+              const latest = readReceipt(win.localStorage.getItem(keyPrefix + id));
+              if (latest) remember(id,latest);
+            } catch { report("start_storage_read_failed"); }
+            const receipt = memory.get(id);
+            if (!receipt) return;
+            const request = {id,mode:"default",startedAt:receipt.startedAt};
+            if (receipt.legacyAttempted) request.legacyOwned = true;
+            if (await module.recordPlayStart(slug,request) !== true)
+              throw new Error("Shared durable acknowledgement unavailable");
+            // Clear only this copy, after the shared code proved durable ownership.
+            try { win.localStorage.removeItem(keyPrefix + id); }
+            catch { report("start_storage_cleanup_failed"); }
+            memory.delete(id);
+            createdHere.delete(id);
+          };
+          if (win.navigator.locks?.request)
+            await win.navigator.locks.request(keyPrefix+id,{ifAvailable:true},lock=>lock ? handoff() : undefined);
+          else await handoff();
+        }
+        failures = 0;
+        retryAt = 0;
+      })().catch(() => {
+        failures=Math.min(6,failures+1);
+        retryAt=now()+Math.min(15*60_000,15_000*2**failures);
+        // A failed module load can stick to its URL in the browser module map.
+        // A new URL is attempted only after the backoff (never per game frame).
+        imports++;
+        module=undefined;
+        report("start_handoff_deferred");
+      }).finally(() => {
+        task=undefined;
+        if (followup) { followup=false; void flush(); }
+        else arm();
+      });
+      return task;
+    }
+    win.addEventListener("online", flush);
+    win.addEventListener("pageshow", flush);
+    win.addEventListener("pagehide", flush);
+    void flush();
+    return {record, flush};
+  }
+
+  const playStarts = createPlayStartHandoff(window);
+
   // Capture voluntary participation before play, not when the result arrives.
   function startAdventure() {
+    if (G.screen !== 'home' || document.getElementById('ruleModal')?.classList.contains('open')) return;
     const input = document.getElementById('nameInput');
     const name = input.value.trim().slice(0, 10);
     G.playerName = name;
     try { localStorage.setItem(CONFIG.STORAGE_NAME_KEY, name); } catch (_) {}
     showScreen('game');
     Game.newRun();
-      void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("kuma_no_fpsagashi")).catch(() => {});
+    if (G.screen === 'game' && G.run && !G.run.over) playStarts.record(G.run.receipt?.id);
 
   }
 
