@@ -19,6 +19,10 @@
 <meta name="twitter:image:alt" content="熊のFP探し。タイトルと、地下1階の熊、キツネ、ハチ、はちみつを描いたダンジョン盤面。">
 
 <style>
+#kumaShareSave { text-align:center; max-width:340px; overflow-wrap:anywhere; }
+#kumaShareDownload { color:var(--clr-gold); display:inline-flex; align-items:center; min-height:44px; }
+#kumaShareFeedback { color:var(--clr-text); font-size:13px; }
+#kumaShareFeedback:empty { display:none; }
 /* ==== グローバルリセット・ベース ==== */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -1402,6 +1406,10 @@ html, body { touch-action: pan-y; }
     </div>
     <div id="yourRank"></div>
 
+    <div id="kumaShareSave" hidden>
+      <a id="kumaShareDownload" download="kuma-no-fpsagashi-result.png"></a>
+    </div>
+    <p id="kumaShareFeedback" role="status" aria-live="polite"></p>
     <div class="result-btns">
       <button id="btnAgain" class="btn btn-primary">もう一度</button>
       <button id="btnShareResult" class="btn common-x-share" data-share-text="">Xでシェア</button><a class="common-ranking-link" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=kuma_no_fpsagashi">ランキング</a>
@@ -3484,6 +3492,152 @@ const Core = {
 
 const T = window.KumaI18n;
 
+// ==== SECTION: LOCAL RESULT IMAGE ====
+const KumaResultImage = (() => {
+  const button = document.getElementById('btnShareResult');
+  const fallback = document.getElementById('kumaShareSave');
+  const save = document.getElementById('kumaShareDownload');
+  const feedback = document.getElementById('kumaShareFeedback');
+  const labels = {
+    ja:['結果画像を保存','保存した画像をXの投稿画面で添付してください。','画像をつくれませんでした。本文とURLのみ共有します。'],
+    en:['Save result image','Attach the saved image in the X composer.','Could not create an image. Sharing text and link only.'],
+    es:['Guardar imagen','Adjunta la imagen guardada en la publicación de X.','No se pudo crear la imagen. Se compartirán solo el texto y el enlace.'],
+    'pt-BR':['Salvar imagem','Anexe a imagem salva na publicação do X.','Não foi possível criar a imagem. Apenas o texto e o link serão compartilhados.'],
+    'zh-Hans':['保存结果图片','请在 X 的发帖界面添加已保存的图片。','无法生成图片。仅分享文字和链接。'],
+    fr:['Enregistrer l’image','Joignez l’image enregistrée dans la fenêtre de publication X.','Impossible de créer l’image. Seuls le texte et le lien seront partagés.'],
+    de:['Ergebnisbild speichern','Hänge das gespeicherte Bild beim Verfassen auf X an.','Bild konnte nicht erstellt werden. Nur Text und Link werden geteilt.'],
+    ko:['결과 이미지 저장','X 게시물 작성 화면에서 저장한 이미지를 첨부하세요.','이미지를 만들 수 없습니다. 글과 링크만 공유합니다.'],
+    ru:['Сохранить изображение','Прикрепите сохранённое изображение к публикации в X.','Не удалось создать изображение. Будут отправлены только текст и ссылка.'],
+    it:['Salva immagine','Allega l’immagine salvata nella schermata di pubblicazione di X.','Impossibile creare l’immagine. Verranno condivisi solo testo e link.'],
+    'zh-Hant':['儲存結果圖片','請在 X 的發文畫面附加已儲存的圖片。','無法產生圖片。僅分享文字與連結。'],
+    id:['Simpan gambar','Lampirkan gambar yang disimpan saat menulis kiriman di X.','Tidak dapat membuat gambar. Hanya teks dan tautan yang dibagikan.'],
+    tr:['Sonuç görselini kaydet','Kaydedilen görseli X gönderisine ekle.','Görsel oluşturulamadı. Yalnızca metin ve bağlantı paylaşılacak.'],
+    vi:['Lưu ảnh kết quả','Đính kèm ảnh đã lưu khi soạn bài đăng trên X.','Không thể tạo ảnh. Chỉ chia sẻ nội dung và liên kết.'],
+    th:['บันทึกภาพผลลัพธ์','แนบภาพที่บันทึกไว้ในหน้าสร้างโพสต์บน X','สร้างภาพไม่ได้ จะแชร์เฉพาะข้อความและลิงก์']
+  };
+  let current = null;
+  function clear() {
+    if (current?.objectURL) URL.revokeObjectURL(current.objectURL);
+    current = null;
+    button.disabled = true;
+    fallback.hidden = true;
+    save.removeAttribute('href');
+    feedback.textContent = '';
+  }
+  function render({title, score, message, locale}) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200; canvas.height = 630;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Result image unavailable');
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lang = locale;
+    const box = (color,x,y,w,h) => {ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
+    const font = (size,weight) => {ctx.font=weight+' '+size+'px system-ui, sans-serif';};
+    const text = (string, y, color, size, width = 960) => {
+      while (size > 18) {font(size,'bold');if (ctx.measureText(string).width <= width)break;size--;}
+      ctx.fillStyle=color;ctx.fillText(string,600,y,width);
+    };
+    box('#1a120a',0,0,1200,630);
+    for (let y=0;y<21;y++) for (let x=0;x<40;x++) {
+      if ((x+y)%2===0) box('#26180d',x*30,y*30,30,30);
+    }
+    box('#000',122,111,980,450);
+    box('#6b4a22',110,99,980,450);
+    box('#2b1d0e',119,108,962,432);
+    box('#3a2612',137,124,926,399);
+    box('#c8860a',183,212,834,3);
+    for (const x of [144,1040]) for (const y of [132,499]) box('#e6b800',x,y,16,16);
+    text(title,167,'#e8d8b0',59,820);
+    text(score,331,'#000',141); text(score,322,'#e6b800',141);
+    const chars = typeof Intl.Segmenter==='function'
+      ? Array.from(new Intl.Segmenter(locale,{granularity:'grapheme'}).segment(message), p=>p.segment)
+      : Array.from(message);
+    let rows, size=36;
+    do {
+      font(size,'600'); rows=[''];
+      for (const c of chars) {
+        const i=rows.length-1;
+        if (rows[i] && ctx.measureText(rows[i]+c).width>800) {
+          const lastSpace=rows[i].lastIndexOf(' ');
+          if(lastSpace>rows[i].length/2) {
+            const remaining=rows[i].slice(lastSpace+1);
+            rows[i]=rows[i].slice(0,lastSpace);
+            rows.push(remaining+c);
+          } else rows.push(c.trimStart());
+        } else rows[i]+=c;
+      }
+      if (rows.length <= 3) break;
+      size--;
+    } while(size>17);
+    ctx.fillStyle='#e8d8b0';
+    const lineHeight=Math.min(size+9,125/Math.max(1,rows.length));
+    rows.forEach((line,i)=>ctx.fillText(line,600,451+(i-(rows.length-1)/2)*lineHeight,830));
+    ctx.fillStyle='#9a8060';font(20,'600');
+    ctx.fillText(new URL(CONFIG.GAME_URL).hostname+new URL(CONFIG.GAME_URL).pathname,600,586);
+    return canvas;
+  }
+  function prepare() {
+    clear();
+    // Freeze the already localized values actually presented by the game's result screen.
+    const item = {
+      title:T.text('熊のFP探し'), locale:T.language,
+      score:document.getElementById('resultScore').textContent,
+      message:document.getElementById('resultMsg').textContent,
+      post:T.text(button.dataset.shareText)
+    };
+    if (!item.post) return;
+    current=item;
+    const encode = () => {
+      if(current!==item) return;
+      try {
+        render(item).toBlob(blob => {
+          if(current!==item) return;
+          item.blob=blob;
+          if(blob) {
+            item.objectURL=URL.createObjectURL(blob);
+            save.href=item.objectURL;
+            save.textContent=labels[item.locale][0];
+            fallback.hidden=false;
+          }
+          button.disabled=false;
+        },'image/png');
+      } catch (_) {button.disabled=false;}
+    };
+    if(document.fonts?.status==='loading') Promise.resolve(document.fonts.ready).then(encode,encode);
+    else encode();
+  }
+  function shareFallback(item) {
+    if(current!==item) return;
+    if(item.blob && save.hasAttribute('href')) {
+      feedback.textContent=labels[item.locale][1];
+      save.click();
+    } else feedback.textContent=labels[item.locale][2];
+    window.openGameShareX(item.post+'\n'+CONFIG.GAME_URL);
+  }
+  async function share() {
+    const item=current;
+    if(!item || button.disabled) return;
+    const data = {text:item.post, url:CONFIG.GAME_URL};
+    if(item.blob && typeof File==='function') {
+      try {
+        data.files=[new File([item.blob],'kuma-no-fpsagashi-result.png',{type:'image/png'})];
+        if(typeof navigator.share==='function' && navigator.canShare?.(data)) {
+          button.disabled=true;
+          await navigator.share(data);
+          return;
+        }
+      } catch (error) {
+        if(error?.name==='AbortError') return;
+        // A failed native sheet can consume activation; retain the visible save link and
+        // use the game's existing copy dialog if the new composer tab is blocked.
+      } finally {
+        if(current===item) button.disabled=false;
+      }
+    }
+    shareFallback(item);
+  }
+  return {clear,prepare,share};
+})();
+
 // ==== SECTION: AUDIO ====
 const AudioFX = (() => {
   const settings = {enabled:true, volume:0.25};
@@ -4931,6 +5085,7 @@ const UI = (() => {
     const target = document.getElementById(idMap[name]);
     if (target) target.classList.add('active');
     G.screen = name;
+    G.onScreenChanged?.(name);
     // ゲーム画面へ遷移時はキャンバスリサイズ
     if (name === 'home') renderSavedResults();
     if (name === 'game') {
@@ -5076,11 +5231,8 @@ const UI = (() => {
     showScreen('home');
   });
 
-  // 結果をシェア（P7がdataset.shareTextを設定する）
-  document.getElementById('btnShareResult').addEventListener('click', function() {
-    const text = this.dataset.shareText || '『熊のFP探し』でダンジョンに挑戦！';
-    doShare(text, this);
-  });
+  // The result image is prepared from the visible result before the share tap.
+  document.getElementById('btnShareResult').addEventListener('click', KumaResultImage.share);
 
   // メニューボタン（ゲーム画面）
   document.getElementById('btnMenu').addEventListener('click', () => {
@@ -5388,6 +5540,10 @@ function renderSavedResults() {
  * 初期化処理。
  */
 (function boot() {
+  G.onScreenChanged = name => {
+    if (name === 'result') KumaResultImage.prepare();
+    else KumaResultImage.clear();
+  };
   // 実験場URLを設定
   document.getElementById('linkLab').href       = CONFIG.LAB_URL;
   document.getElementById('linkLabResult').href = CONFIG.LAB_URL;
