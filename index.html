@@ -5085,7 +5085,7 @@ const UI = (() => {
     const target = document.getElementById(idMap[name]);
     if (target) target.classList.add('active');
     G.screen = name;
-    if(name==='result') KumaResultImage.prepare(); else KumaResultImage.clear();
+    G.onScreenChanged?.(name);
     // ゲーム画面へ遷移時はキャンバスリサイズ
     if (name === 'home') renderSavedResults();
     if (name === 'game') {
@@ -5540,6 +5540,10 @@ function renderSavedResults() {
  * 初期化処理。
  */
 (function boot() {
+  G.onScreenChanged = name => {
+    if (name === 'result') KumaResultImage.prepare();
+    else KumaResultImage.clear();
+  };
   // 実験場URLを設定
   document.getElementById('linkLab').href       = CONFIG.LAB_URL;
   document.getElementById('linkLabResult').href = CONFIG.LAB_URL;
