@@ -29,6 +29,8 @@ jobs:
       - run: node --test tools/*.test.mjs
       - run: node tools/core-harness.mjs
       - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
+      - run: node tools/play-start-recovery-browser.cjs
+      - run: BROWSER_ENGINE=webkit node tools/play-start-recovery-browser.cjs
       - run: node tools/browser-smoke.cjs
       - run: BROWSER_ENGINE=webkit node tools/browser-smoke.cjs
       - name: Stage the validated public file
