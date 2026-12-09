@@ -5508,22 +5508,36 @@ const UI = (() => {
           }
           throw new Error("Shared durable acknowledgement unavailable");
         }
+        let deferred=false;
         for (const id of memory.keys()) {
           if(!canHandoff(id))continue;
           const handoff = async () => {
+            let snapshot;
+            try { snapshot=win.localStorage.getItem(keyPrefix+id); }
+            catch { report("start_storage_read_failed"); }
             try {
-              const latest = readReceipt(win.localStorage.getItem(keyPrefix + id));
-              if (latest) remember(id,latest);
-            } catch { report("start_storage_read_failed"); }
+              const latest=readReceipt(snapshot??null);
+              if(latest){
+                if(memory.get(id)?.startedAt!==latest.startedAt){
+                  conflicts.add(id);report("start_backup_identity_conflict");return;
+                }
+                remember(id,latest);
+              }else if(snapshot===null&&!createdHere.has(id)&&!backed.has(id)){
+                memory.delete(id);return;
+              }
+            }catch{conflicts.add(id);report("invalid_start_retained");return;}
             const receipt = memory.get(id);
             if (!receipt) return;
             const request = {id,mode:"default",startedAt:receipt.startedAt};
             if (receipt.legacyAttempted) request.legacyOwned = true;
             const indexedDbTransfer=backed.has(id)&&hasDurableTransfer();
-            if(backed.has(id)&&!indexedDbTransfer&&!persist(id,receipt)){
+            if(backed.has(id)&&!indexedDbTransfer){
+              if(persist(id,receipt))snapshot=JSON.stringify(receipt);
+              else{
               // A readable store can still reject writes (for example quota).
               // Retry on a later page lifecycle rather than sending forever.
-              storageDeferred.add(id);return;
+                storageDeferred.add(id);return;
+              }
             }
             storageDeferred.delete(id);
             const ownership=indexedDbTransfer
@@ -5532,7 +5546,10 @@ const UI = (() => {
             if (ownership !== true)
               throw new Error("Shared durable acknowledgement unavailable");
             // Clear only this copy, after the shared code proved durable ownership.
-            try { win.localStorage.removeItem(keyPrefix + id); }
+            try {
+              if(typeof snapshot==="string"&&win.localStorage.getItem(keyPrefix+id)===snapshot)
+                win.localStorage.removeItem(keyPrefix+id);
+            }
             catch { report("start_storage_cleanup_failed"); }
             const raw=backed.get(id);
             if(raw!==undefined){
@@ -5542,9 +5559,17 @@ const UI = (() => {
             memory.delete(id);
             createdHere.delete(id);
           };
-          if (win.navigator.locks?.request)
-            await win.navigator.locks.request(keyPrefix+id,{ifAvailable:true},lock=>lock ? handoff() : undefined);
-          else await handoff();
+          try {
+            if (win.navigator.locks?.request)
+              await win.navigator.locks.request(keyPrefix+id,{ifAvailable:true},lock=>lock ? handoff() : undefined);
+            else await handoff();
+          }catch{deferred=true;}
+        }
+        if(deferred){
+          failures=Math.min(6,failures+1);
+          retryAt=now()+Math.min(15*60_000,15_000*2**failures);
+          report("start_handoff_deferred");
+          return;
         }
         failures = 0;
         retryAt = 0;

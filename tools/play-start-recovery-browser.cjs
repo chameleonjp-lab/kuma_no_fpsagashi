@@ -26,7 +26,7 @@ async function main(){
    window.calls=[];window.confirmed=[];window.loads=0;window.events={timers:0};
    window.handoff=createFixture({
     get localStorage(){if(window.denied)throw new DOMException('fixture denies storage','SecurityError');return window.localStorage;},
-    indexedDB,crypto,navigator:{get onLine(){return !window.offline;}},document,
+    indexedDB,crypto,navigator:{locks:window.navigator.locks,get onLine(){return !window.offline;}},document,
     addEventListener:window.addEventListener.bind(window),dispatchEvent:window.dispatchEvent.bind(window),
     clearTimeout(){},setTimeout(){window.events.timers++;return 1;},
    },{enabled:true,now:()=>window.clock,
@@ -35,6 +35,11 @@ async function main(){
        if(window.flaky && window.loads===1) throw new Error("Fixture first import stalled");
        const recordPlayStart=(slug,options)=>{
         const receipt={slug,options};window.calls.push(receipt);
+        if(options.id===window.heldId){
+         if(window.finishAck) return false;
+         return new Promise(resolve=>window.finishAck=resolve);
+        }
+        if(options.id===window.deferId)throw Error('isolated receipt failure');
         if(!window.acknowledge)return false;
         window.confirmed.push(receipt);return true;
        };
@@ -156,6 +161,43 @@ async function main(){
   await flaky.close();
   const markerOnly=await open('denied&later&modern');
   assert.deepEqual(await markerOnly.evaluate(()=>({loads,calls,denied})),{loads:1,calls:[],denied:true});
+  await markerOnly.close();
+  const stalled=await open('offline');
+  const older='93f1e99b-1546-4a6f-8870-001123456792';
+  const later='93f1e99b-1546-4a6f-8870-001123456793';
+  const prefix='kuma_no_fpsagashi:play-start-handoff:v1:';
+  await stalled.evaluate(async ({older,later})=>{
+   window.deferId=older;
+   handoff.record(older);
+   window.clock+=1000;
+   handoff.record(later);
+   window.offline=false;
+   await handoff.flush();
+  },{older,later});
+  const read=await stalled.evaluate(({older,later,prefix})=>({confirmed,old:JSON.parse(localStorage.getItem(prefix+older))?.startedAt,next:localStorage.getItem(prefix+later)}),{older,later,prefix});
+  assert.deepEqual(read,{confirmed:[{slug:'kuma_no_fpsagashi',options:{id:later,mode:'default',startedAt:begin+1000}}],old:begin,next:null});
+  await stalled.close();
+  const a=await open('offline');
+  const tab=await open('offline');
+  const held='93f1e99b-1546-4a6f-8870-001123456794';
+  await a.evaluate(held=>{
+   window.heldId=held;handoff.record(held);
+   window.offline=false;void handoff.flush();
+  },held);
+  await a.waitForFunction(()=>typeof window.finishAck==='function');
+  await tab.evaluate(({prefix,held,begin})=>{
+   localStorage.setItem(prefix+held,JSON.stringify({startedAt:begin,legacyAttempted:true}));
+  },{prefix,held,begin});
+  // The other tab's write must be visible to the tab processing the ACK.
+  // WebKit may apply a cross-process storage update on a later event-loop turn.
+  await a.waitForFunction(({prefix,held,begin})=>{
+   const raw=localStorage.getItem(prefix+held);
+   return raw===JSON.stringify({startedAt:begin,legacyAttempted:true});
+  },{prefix,held,begin},{polling:50,timeout:5000});
+  await a.evaluate(async()=>{finishAck(true);await handoff.flush();});
+  const changed=await tab.evaluate(({prefix,held})=>JSON.parse(localStorage.getItem(prefix+held)),{prefix,held});
+  assert.deepEqual(changed,{startedAt:begin,legacyAttempted:true});
+  await a.close();await tab.close();
   assert.deepEqual(unexpected,[]);
   console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': original play receipt survives offline/denied tab close, sends once after durable handoff is possible, no external traffic.');
  }finally{await browser.close();}
