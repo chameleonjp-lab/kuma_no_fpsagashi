@@ -32,6 +32,7 @@ async function main(){
    },{enabled:true,now:()=>window.clock,
       load:async()=>{
        window.loads++;
+       if(window.pauseImport) await new Promise(resolve=>window.resumeImport=resolve);
        if(window.flaky && window.loads===1) throw new Error("Fixture first import stalled");
        const recordPlayStart=(slug,options)=>{
         const receipt={slug,options};window.calls.push(receipt);
@@ -45,7 +46,7 @@ async function main(){
        };
        if(window.modern)recordPlayStart.durable=async (slug,options)=>{
          window.calls.push({slug,options});
-         const committed=await new Promise(resolve=>window.finishSharedSave=resolve);
+         const committed=window.pauseImport || await new Promise(resolve=>window.finishSharedSave=resolve);
          if(committed)window.confirmed.push({slug,options});
          return committed;
        };
@@ -68,6 +69,16 @@ async function main(){
    window.acknowledge=!p.has('later');
    window.modern=p.has('modern');
    window.flaky=p.has('flaky');
+   window.pauseImport=p.has('pauseImport');
+   window.blockProbe=p.has('blockProbe');
+   if(window.blockProbe){
+     const get=IDBObjectStore.prototype.get;
+     IDBObjectStore.prototype.get=function(...args){
+       if(window.blockProbe&&this.name==='receipts'&&this.transaction.db.name==='chameleonjp-lab:pre-client-start-backup:v1:kuma_no_fpsagashi')
+         throw new DOMException('fixture blocks point read','InvalidStateError');
+       return get.apply(this,args);
+     };
+   }
    window.clock=begin+(p.has('later')?120000:0);
   },{begin});
   async function open(query,settle=true){const page=await context.newPage();await page.goto(origin+'/fixture?'+query);await page.waitForFunction(()=>window.handoff);if(settle)await page.evaluate(()=>window.handoff.flush());return page;}
@@ -127,6 +138,70 @@ async function main(){
   assert.deepEqual(await modern.evaluate(()=>({calls,confirmed,denied})),{calls:[modernReceipt,modernReceipt],confirmed:[modernReceipt],denied:true});
   assert.equal((await stored(modern)).length,0,'a committed shared write permits removing only the old copy');
   await modern.close();
+  {
+  // Tab B has already read the backup, but A commits before B acquires
+  // the per-ID lock. The old cached receipt must not be transferred again.
+  const raceId='93f1e99b-1546-4a6f-8870-0011234567c5';
+  const seedRace=await open('denied&offline');
+  await seedRace.evaluate(async id=>{handoff.record(id);await handoff.flush();},raceId);
+  await seedRace.close();
+  const stale=await open('denied&later&modern&pauseImport',false);
+  await stale.waitForFunction(()=>typeof window.resumeImport==='function');
+  const owner=await open('denied&later&modern',false);
+  await owner.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await owner.evaluate(async()=>{window.finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await owner.evaluate(()=>confirmed),[{slug:'kuma_no_fpsagashi',options:{id:raceId,mode:'default',startedAt:begin}}]);
+  assert.deepEqual(await stored(owner),[]);
+  await stale.evaluate(async()=>{window.resumeImport();await handoff.flush();});
+  assert.deepEqual(await stale.evaluate(()=>calls),[],'stale tab must not submit the receipt after a different tab commits it');
+  await owner.close();
+  await stale.close();
+  // A different value under the same key cannot be assumed to be the
+  // previously read start. Retain it untouched and let a fresh tab read it.
+  const conflictId='93f1e99b-1546-4a6f-8870-0011234567c6';
+  const seedConflict=await open('denied&offline');
+  await seedConflict.evaluate(async id=>{handoff.record(id);await handoff.flush();},conflictId);
+  const conflicted=await open('denied&later&modern&pauseImport',false);
+  await conflicted.waitForFunction(()=>typeof window.resumeImport==='function');
+  const updated={startedAt:begin+1000,legacyAttempted:false};
+  await seedConflict.evaluate(async ({name,id,value})=>{
+    const req=indexedDB.open(name);
+    const db=await new Promise((r,j)=>{req.onsuccess=()=>r(req.result);req.onerror=()=>j(req.error);});
+    try {
+      await new Promise((r,j)=>{
+        const tx=db.transaction('receipts','readwrite');
+        tx.oncomplete=r;tx.onabort=()=>j(tx.error);
+        tx.objectStore('receipts').put(JSON.stringify(value),id);
+      });
+    } finally {db.close();}
+  },{name:dbName,id:conflictId,value:updated});
+  await conflicted.evaluate(async()=>{window.resumeImport();await handoff.flush();});
+  assert.deepEqual(await conflicted.evaluate(()=>calls),[],'a changed on-disk identity must not use a stale snapshot');
+  assert.deepEqual((await stored(seedConflict)).map(JSON.parse),[updated]);
+  await conflicted.close();
+  await seedConflict.close();
+  const fresh=await open('denied&later&modern',false);
+  await fresh.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await fresh.evaluate(async()=>{window.finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await fresh.evaluate(()=>confirmed),[{slug:'kuma_no_fpsagashi',options:{id:conflictId,mode:'default',startedAt:begin+1000}}]);
+  assert.deepEqual(await stored(fresh),[]);
+  await fresh.close();
+  console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': stale-tab commit not reissued; changed receipt kept and handed off by a fresh tab.');
+  const unreadId='93f1e99b-1546-4a6f-8870-0011234567c7';
+  const seedUnread=await open('denied&offline');
+  await seedUnread.evaluate(async id=>{handoff.record(id);await handoff.flush();},unreadId);
+  await seedUnread.close();
+  const unread=await open('denied&later&modern&blockProbe');
+  assert.deepEqual(await unread.evaluate(()=>calls),[],'a read failure is not a proof of absence');
+  assert.deepEqual((await stored(unread)).map(JSON.parse),[{startedAt:begin,legacyAttempted:false}]);
+  await unread.evaluate(()=>{window.blockProbe=false;window.clock+=61_000;void handoff.flush();});
+  await unread.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await unread.evaluate(async()=>{window.finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await unread.evaluate(()=>confirmed),[{slug:'kuma_no_fpsagashi',options:{id:unreadId,mode:'default',startedAt:begin}}]);
+  assert.deepEqual(await stored(unread),[]);
+  await unread.close();
+  console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': locked point-read failure retains the receipt until the next successful handoff.');
+  }
   const flakyId='93f1e99b-1546-4a6f-8870-001123456791';
   const seeded=await open('denied&offline');
   await seeded.evaluate(async id=>{handoff.record(id);await handoff.flush();},flakyId);
