@@ -23,13 +23,14 @@ async function main(){
    const createFixture=(() => {${body}
      return createPlayStartHandoff;
    })();
-   window.calls=[];window.confirmed=[];window.loads=0;window.events={timers:0};
+   window.calls=[];window.confirmed=[];window.loads=0;window.events={timers:0,storageReads:0};
    window.handoff=createFixture({
     get localStorage(){if(window.denied)throw new DOMException('fixture denies storage','SecurityError');return window.localStorage;},
-    indexedDB,crypto,navigator:{locks:window.navigator.locks,get onLine(){return !window.offline;}},document,
+    location:{origin:window.location.origin,pathname:window.unofficial?'/preview/':'/kuma_no_fpsagashi/index.html'},
+    get indexedDB(){window.events.storageReads++;if(window.blockFactory)throw new DOMException('fixture denies IndexedDB','SecurityError');return window.indexedDB;},crypto,navigator:{locks:window.navigator.locks,get onLine(){return !window.offline;}},document,
     addEventListener:window.addEventListener.bind(window),dispatchEvent:window.dispatchEvent.bind(window),
-    clearTimeout(){},setTimeout(){window.events.timers++;return 1;},
-   },{enabled:true,now:()=>window.clock,
+    clearTimeout(){},setTimeout(fn,delay){window.events.timers++;window.retry=fn;window.retryDelay=delay;return 1;},
+   },{now:()=>window.clock,
       load:async()=>{
        window.loads++;
        if(window.pauseImport) await new Promise(resolve=>window.resumeImport=resolve);
@@ -70,7 +71,19 @@ async function main(){
    window.modern=p.has('modern');
    window.flaky=p.has('flaky');
    window.pauseImport=p.has('pauseImport');
+   window.blockFactory=p.has('blockFactory');
+   window.unofficial=p.has('unofficial');
    window.blockProbe=p.has('blockProbe');
+   window.blockCursor=p.has('blockCursor');
+   if(window.blockCursor){
+     const openCursor=IDBObjectStore.prototype.openCursor;
+     IDBObjectStore.prototype.openCursor=function(...args){
+       const request=openCursor.apply(this,args);
+       if(window.blockCursor&&this.name==='receipts'&&this.transaction.db.name==='chameleonjp-lab:pre-client-start-backup:v1:kuma_no_fpsagashi')
+         request.addEventListener('success',()=>this.transaction.abort(),{once:true});
+       return request;
+     };
+   }
    if(window.blockProbe){
      const get=IDBObjectStore.prototype.get;
      IDBObjectStore.prototype.get=function(...args){
@@ -86,6 +99,10 @@ async function main(){
   assert.deepEqual(await empty.evaluate(()=>({calls,loads})),{calls:[],loads:0});
   await empty.close();
 
+  const preview=await open('unofficial&blockFactory');
+  await preview.evaluate(async id=>{handoff.record(id);await handoff.flush();},id);
+  assert.deepEqual(await preview.evaluate(()=>({loads,calls,events})),{loads:0,calls:[],events:{timers:0,storageReads:0}});
+  await preview.close();
   const first=await open('denied&offline');
   await first.evaluate(async id=>{handoff.record(id);await handoff.flush();},id);
   assert.deepEqual(await first.evaluate(()=>({calls,loads})),{calls:[],loads:0});
@@ -202,6 +219,57 @@ async function main(){
   await unread.close();
   console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': locked point-read failure retains the receipt until the next successful handoff.');
   }
+  const coldId='93f1e99b-1546-4a6f-8870-0011234567cd';
+  const coldSeed=await open('denied&offline');
+  await coldSeed.evaluate(async id=>{handoff.record(id);await handoff.flush();},coldId);
+  await coldSeed.close();
+  const cold=await open('denied&later&modern&blockFactory');
+  assert.deepEqual(await cold.evaluate(()=>({loads,calls,delay:window.retryDelay??null})),{loads:0,calls:[],delay:15000},
+    'cold boot cannot treat an inaccessible backup as empty');
+  assert.equal((await stored(cold)).length,1);
+  await cold.evaluate(async()=>{
+    const armed=events.timers;
+    window.clock+=14999;
+    window.dispatchEvent(new Event('pageshow'));
+    await handoff.flush();
+    if(events.timers!==armed)throw Error('early page lifecycle must not slide the backup retry timer');
+  });
+  assert.equal(await cold.evaluate(()=>loads),0);
+  await cold.evaluate(()=>{window.blockFactory=false;window.clock++;void window.retry();});
+  await cold.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await cold.evaluate(async()=>{window.finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await cold.evaluate(()=>confirmed),[{slug:'kuma_no_fpsagashi',options:{id:coldId,mode:'default',startedAt:begin}}]);
+  assert.deepEqual(await stored(cold),[]);
+  await cold.close();
+  console.log('PASS: recovery after temporary IndexedDB denial retains pre-midnight identity');
+  const partialId='93f1e99b-1546-4a6f-8870-0011234567ce';
+  const safeId='93f1e99b-1546-4a6f-8870-0011234567cf';
+  const partialSeed=await open('denied&offline');
+  await partialSeed.evaluate(async id=>{handoff.record(id);await handoff.flush();},partialId);
+  await partialSeed.evaluate(({partialId,safeId,begin})=>{
+    const prefix='kuma_no_fpsagashi:play-start-handoff:v1:';
+    localStorage.setItem(prefix+partialId,JSON.stringify({startedAt:begin+120000,legacyAttempted:false}));
+    localStorage.setItem(prefix+safeId,JSON.stringify({startedAt:begin+120001,legacyAttempted:false}));
+  },{partialId,safeId,begin});
+  await partialSeed.close();
+  const partial=await open('later&blockCursor');
+  assert.deepEqual(await partial.evaluate(()=>({loads,delay:window.retryDelay})),{loads:0,delay:15000});
+  await partial.evaluate(async()=>{window.clock+=15000;await window.retry();});
+  assert.equal(await partial.evaluate(()=>window.retryDelay),30000);
+  await partial.evaluate(async()=>{window.clock+=30000;await window.retry();});
+  assert.equal(await partial.evaluate(()=>window.retryDelay),60000);
+  assert.deepEqual(await partial.evaluate(()=>calls),[]);
+  await partial.evaluate(async()=>{window.blockCursor=false;window.acknowledge=true;window.clock+=60000;await window.retry();});
+  assert.deepEqual(await partial.evaluate(()=>confirmed),[{slug:'kuma_no_fpsagashi',options:{id:safeId,mode:'default',startedAt:begin+120001}}],
+    'after a complete scan, send the unrelated record and not the conflicting copy');
+  assert.deepEqual((await stored(partial)).map(JSON.parse),[{startedAt:begin,legacyAttempted:false}]);
+  assert.equal(await partial.evaluate(id=>localStorage.getItem('kuma_no_fpsagashi:play-start-handoff:v1:'+id)!==null,partialId),true);
+  await partial.evaluate(id=>localStorage.removeItem('kuma_no_fpsagashi:play-start-handoff:v1:'+id),partialId);
+  await partial.close();
+  const repaired=await open('');
+  assert.deepEqual(await repaired.evaluate(()=>confirmed),[{slug:'kuma_no_fpsagashi',options:{id:partialId,mode:'default',startedAt:begin}}]);
+  await repaired.close();
+  console.log('PASS: failed scans wait 15/30/60 seconds; conflicting and independent receipts stay separate');
   const flakyId='93f1e99b-1546-4a6f-8870-001123456791';
   const seeded=await open('denied&offline');
   await seeded.evaluate(async id=>{handoff.record(id);await handoff.flush();},flakyId);
