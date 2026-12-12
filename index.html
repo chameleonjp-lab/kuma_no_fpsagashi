@@ -5197,8 +5197,8 @@ const UI = (() => {
 
   const slug = "kuma_no_fpsagashi";
   const keyPrefix = "kuma_no_fpsagashi:play-start-handoff:v1:";
-  const sharedURL = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
-  const official = "https://chameleonjp-lab.github.io/kuma_no_fpsagashi/";
+  const sharedURL = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
+  const officialPath = "/kuma_no_fpsagashi/";
   const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
   const {createPlayStartBackup,hasPendingPlayStartJournal}=(()=>{
@@ -5335,7 +5335,7 @@ const UI = (() => {
 
   function createPlayStartHandoff(win, {
     enabled = typeof win?.location?.pathname === "string" &&
-      win.location.origin + win.location.pathname.replace(/index\.html$/, "") === official,
+      (win.location.origin === "https://chameleonjp-lab.github.io" || win.location.origin === "https://chameleonjp.com") && win.location.pathname.replace(/index\.html$/, "") === officialPath,
     now = Date.now,
     load = attempt => import(/* @vite-ignore */ sharedURL + "?handoff=kuma_no_fpsagashi-v1-" + attempt),
   } = {}) {
@@ -6056,6 +6056,13 @@ function renderSavedResults() {
   // 独り言タイマー開始（アクティブ条件は Mono 内で判定）
   Mono.start();
 })();
+</script>
+<script>
+if (globalThis.location?.origin === "https://chameleonjp.com") {
+  for (const link of document.querySelectorAll('a[href^="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html"]')) {
+    link.href = location.origin + link.pathname + link.search + link.hash;
+  }
+}
 </script>
 </body>
 </html>
