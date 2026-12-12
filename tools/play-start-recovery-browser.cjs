@@ -382,6 +382,27 @@ async function main(){
    assert.equal(await reopened.evaluate(()=>loads),0);
    await reopened.close();
   }
+  const collision=await open('offline&denied&blockFactory');
+  const collisionId='db513833-ae0f-4fcc-a037-a67aec55658d';
+  await collision.evaluate(async id=>{handoff.record(id);await handoff.flush();},collisionId);
+  await collision.waitForFunction(()=>storageRetryCallbacks.length===1);
+  const left=await collision.evaluate(({id,begin})=>{
+   window.denied=false;window.clock+=30000;
+   const key='kuma_no_fpsagashi:play-start-handoff:v1:'+id;
+   const older={startedAt:begin-60_000,legacyAttempted:true};
+   localStorage.setItem(key,JSON.stringify(older));
+   storageRetryCallbacks.shift().fn();
+   return {raw:JSON.parse(localStorage.getItem(key)),loads};
+  },{id:collisionId,begin});
+  assert.deepEqual(left,{raw:{startedAt:begin-60_000,legacyAttempted:true},loads:0});
+  const vanished=await collision.evaluate(id=>{
+    const key='kuma_no_fpsagashi:play-start-handoff:v1:'+id;
+    localStorage.removeItem(key);
+    window.dispatchEvent(new Event('pagehide'));
+    return localStorage.getItem(key);
+  },collisionId);
+  assert.equal(vanished,null);
+  await collision.close();
   assert.deepEqual(unexpected,[]);
   console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': original play receipt survives offline/denied tab close, sends once after durable handoff is possible, no external traffic.');
  }finally{await browser.close();}
