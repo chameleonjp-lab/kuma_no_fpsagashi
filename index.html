@@ -3815,6 +3815,7 @@ const Game = {
    * Core.newRun で run を生成し、初期視界を explored へ反映、ログ初期化、HUD更新、描画ループ開始。
    */
   newRun() {
+    Game.stopRepeat();
     G.run = Core.newRun(G.playerName);
     G.run.receipt = PlayReceipt.start(G.playerName);
     AudioFX.unlock(); AudioFX.play('start');
@@ -4487,40 +4488,52 @@ const Hud = (() => {
  */
 (() => {
   // ---- 8方向バーチャルパッド（pointerdownで即時1回＋長押し連続移動） ----
-  let repeatTimer = null;
-  let repeatDir   = null;
+  let repeating = null;
 
-  /** 連続移動を止める */
   function stopRepeat() {
-    if (repeatTimer !== null) { clearInterval(repeatTimer); repeatTimer = null; }
-    repeatDir = null;
+    if (repeating) clearInterval(repeating.timer);
+    repeating = null;
+  }
+  Game.stopRepeat = stopRepeat;
+
+  function releasePad(e) {
+    if (repeating && repeating.id === e.pointerId) stopRepeat();
   }
 
   document.querySelectorAll('#dpad .dirBtn').forEach(btn => {
     const dx = parseInt(btn.dataset.dx, 10);
     const dy = parseInt(btn.dataset.dy, 10);
 
-    btn.addEventListener('pointerdown', (e) => {
+    btn.addEventListener('pointerdown', e => {
       e.preventDefault();
-      if (!Game.canInput()) return;
-      // 即時1歩
-      Game.playerAction({ type: 'move', dx, dy });
-      // 長押しで連続移動（REPEAT_MS間隔）
+      if (!Game.canInput() || (e.pointerType === 'mouse' && e.button !== 0)) return;
       stopRepeat();
-      repeatDir = { dx, dy };
-      repeatTimer = setInterval(() => {
-        if (!Game.canInput()) { stopRepeat(); return; }
-        Game.playerAction({ type: 'move', dx: repeatDir.dx, dy: repeatDir.dy });
+      const owner = { id: e.pointerId, type: e.pointerType, timer: null };
+      repeating = owner;
+      Game.playerAction({ type: 'move', dx, dy });
+      // 最初の一歩で画面が切り替わった場合も、連続移動を開始しない。
+      if (repeating !== owner) return;
+      if (!Game.canInput()) return stopRepeat();
+      owner.timer = setInterval(() => {
+        if (repeating !== owner) return;
+        if (!Game.canInput()) return stopRepeat();
+        Game.playerAction({ type: 'move', dx, dy });
       }, CONFIG.REPEAT_MS);
     });
-
-    // 指/ボタンが離れたら連続移動を解除
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
-      btn.addEventListener(ev, stopRepeat));
+    btn.addEventListener('pointerleave', releasePad);
   });
-  // 画面外で指を離した場合の保険
-  document.addEventListener('pointerup', stopRepeat);
-  document.addEventListener('pointercancel', stopRepeat);
+  // 別の指の終了や、古い方向キーの遅れた終了では止めない。
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    window.addEventListener(type, releasePad, true);
+  }
+  for (const type of ['touchend', 'touchcancel']) {
+    window.addEventListener(type, e => {
+      if (repeating?.type === 'touch' && e.touches.length === 0) stopRepeat();
+    }, { capture: true, passive: true });
+  }
+  for (const type of ['blur', 'pagehide', 'orientationchange']) window.addEventListener(type, stopRepeat);
+  window.screen?.orientation?.addEventListener?.('change', stopRepeat);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopRepeat(); });
 
   // ---- アクションボタン ----
   document.getElementById('btnAttack').addEventListener('click', () => {
@@ -4971,6 +4984,7 @@ const Menu = (() => {
    */
   function openDirOverlay(idx) {
     _pendingThrowIdx = idx;
+    Game.stopRepeat();
     document.getElementById('dirOverlay').classList.add('open');
   }
 
@@ -5076,6 +5090,7 @@ const UI = (() => {
    * @param {string} name - 'home' | 'name' | 'game' | 'result'
    */
   function showScreen(name) {
+    Game.stopRepeat();
     const idMap = {
       home:   'screenHome',
       name:   'screenName',
@@ -5143,6 +5158,7 @@ const UI = (() => {
    * @param {string} id - モーダル要素のID
    */
   function openModal(id) {
+    Game.stopRepeat();
     const el = document.getElementById(id);
     if (el) el.classList.add('open');
   }
