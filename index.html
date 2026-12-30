@@ -5090,7 +5090,6 @@ const UI = (() => {
    * @param {string} name - 'home' | 'name' | 'game' | 'result'
    */
   function showScreen(name) {
-    Game.stopRepeat();
     const idMap = {
       home:   'screenHome',
       name:   'screenName',
@@ -6076,6 +6075,7 @@ function renderSavedResults() {
  */
 (function boot() {
   G.onScreenChanged = name => {
+    Game.stopRepeat();
     if (name === 'result') KumaResultImage.prepare();
     else KumaResultImage.clear();
   };
